@@ -1,0 +1,82 @@
+name: ProxyFlow
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.4'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Compile dashboard and audit dependencies
+        run: |
+          npm ci --prefix web
+          npm audit --prefix web --audit-level=high
+          npm run build --prefix web
+      - name: Build CLI, install verified Mihomo, run network fixtures
+        shell: pwsh
+        run: |
+          $suffix = if ($IsWindows) { '.exe' } else { '' }
+          $env:PROXYFLOW_TEST_CLI = Join-Path $pwd "proxyflow$suffix"
+          go build -o $env:PROXYFLOW_TEST_CLI ./cmd/proxyflow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testData = Join-Path $env:RUNNER_TEMP 'proxyflow-engine'
+          $installed = & $env:PROXYFLOW_TEST_CLI --dir $testData --json install-engine | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PROXYFLOW_TEST_MIHOMO = $installed.mihomo
+          go test -count=1 -v ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C tests/wireguard test -count=1 -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+      - name: Build container
+        if: runner.os == 'Linux'
+        run: docker build -t proxyflow-ci .
+
+  artifacts:
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.4'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci --prefix web && npm run build --prefix web
+      - name: Package binaries and checksums
+        shell: pwsh
+        run: |
+          $releaseVersion = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.1.0-dev' }
+          ./scripts/release.ps1 -Version $releaseVersion
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: proxyflow-release
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
