@@ -28,10 +28,12 @@ import (
 )
 
 type Status struct {
-	Running bool              `json:"running"`
-	Healthy bool              `json:"healthy"`
-	Error   string            `json:"error,omitempty"`
-	Ports   map[string]string `json:"ports,omitempty"`
+	TrafficActive bool              `json:"traffic_active"`
+	TrafficError  string            `json:"traffic_error,omitempty"`
+	Running       bool              `json:"running"`
+	Healthy       bool              `json:"healthy"`
+	Error         string            `json:"error,omitempty"`
+	Ports         map[string]string `json:"ports,omitempty"`
 }
 
 type endpoint struct {
@@ -214,7 +216,14 @@ func Run(ctx context.Context, dir string, app application.Service, engine domain
 		var attempted bool
 		var desired map[string]domain.Decision
 		var ports map[string]string
-		healthy := engine.Healthy(ctx)
+		trafficError := ""
+		if inventory.Traffic.Enabled {
+			if permission := app.TrafficPermission(); permission != nil {
+				trafficError = permission.Error()
+				inventory.Traffic.Enabled = false
+			}
+		}
+		healthy := runtimeHealthy(ctx, engine, applied.Traffic.Enabled)
 		if err == nil {
 			now := time.Now()
 			for _, p := range inventory.Profiles {
@@ -228,7 +237,9 @@ func Run(ctx context.Context, dir string, app application.Service, engine domain
 				}
 			}
 			if err == nil {
-				ports = isolateBusyPorts(&inventory, applied, healthy)
+				// An absent TUN must not make ports owned by the live engine
+				// look like foreign listeners while recovering its adapter.
+				ports = isolateBusyPorts(&inventory, applied, healthy || engine.Healthy(ctx))
 				mu.Lock()
 				status.Ports = ports
 				mu.Unlock()
@@ -249,7 +260,7 @@ func Run(ctx context.Context, dir string, app application.Service, engine domain
 				} else {
 					nextRetry = time.Now().Add(3 * time.Second)
 				}
-				healthy = engine.Healthy(ctx)
+				healthy = runtimeHealthy(ctx, engine, applied.Traffic.Enabled)
 			}
 			if !reflect.DeepEqual(applied, inventory) {
 				message = "изменения не применены или Mihomo недоступен"
@@ -275,7 +286,10 @@ func Run(ctx context.Context, dir string, app application.Service, engine domain
 			}
 			decisions = desired
 		}
-		status = Status{Running: true, Healthy: healthy, Error: message, Ports: ports}
+		if trafficError == "" && inventory.Traffic.Enabled && (!healthy || !reflect.DeepEqual(applied, inventory)) {
+			trafficError = "TUN не применён: проверьте права администратора, драйвер и другие VPN"
+		}
+		status = Status{Running: true, Healthy: healthy, Error: message, Ports: ports, TrafficActive: healthy && applied.Traffic.Enabled, TrafficError: trafficError}
 		mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -283,6 +297,18 @@ func Run(ctx context.Context, dir string, app application.Service, engine domain
 		}
 	}
 	return nil
+}
+
+func runtimeHealthy(ctx context.Context, engine domain.Engine, traffic bool) bool {
+	if !engine.Healthy(ctx) {
+		return false
+	}
+	if traffic {
+		if checker, ok := engine.(interface{ TrafficReady() bool }); ok {
+			return checker.TrafficReady()
+		}
+	}
+	return true
 }
 
 func isolateBusyPorts(desired *domain.Inventory, applied domain.Inventory, healthy bool) map[string]string {

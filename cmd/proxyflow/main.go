@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"proxyflow/internal/application"
+	"proxyflow/internal/autostart"
 	"proxyflow/internal/discovery"
 	"proxyflow/internal/domain"
 	"proxyflow/internal/engine/mihomo"
@@ -52,7 +53,7 @@ func parse(fs *flag.FlagSet, args []string) error {
 
 func run(ctx context.Context, args []string) error {
 	root := flags("proxyflow", "proxyflow [--dir PATH] [--mihomo PATH] [--json] COMMAND\n"+
-		"Команды: init, install-engine, start, stop, restart, status, doctor, import, servers, subscriptions, proxy, discovery, routing, dashboard, logs, config, run, version\n"+
+		"Команды: init, install-engine, start, stop, restart, status, doctor, import, servers, subscriptions, proxy, discovery, routing, traffic, dashboard, logs, config, run, version\n"+
 		"Справка: proxyflow COMMAND --help")
 	dir := root.String("dir", os.Getenv("PROXYFLOW_DIR"), "каталог данных")
 	binary := root.String("mihomo", "", "путь к Mihomo")
@@ -132,7 +133,7 @@ func run(ctx context.Context, args []string) error {
 		return output(*machine, map[string]string{"mihomo": found, "data_dir": dataDir}, "Mihomo: "+found+"\nДанные: "+dataDir)
 	}
 	switch command {
-	case "init", "run", "import", "servers", "subscriptions", "proxy", "discovery", "routing", "dashboard", "logs", "config":
+	case "init", "run", "import", "servers", "subscriptions", "proxy", "discovery", "routing", "traffic", "dashboard", "logs", "config":
 	default:
 		return errors.New("неизвестная команда. Используйте --help")
 	}
@@ -146,7 +147,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
-	app := application.Service{Store: store, DeferRefresh: func(ctx context.Context) bool {
+	app := application.Service{Store: store, Autostart: autostart.Current(dataDir), CheckTrafficPermission: application.CheckTrafficPermission, DeferRefresh: func(ctx context.Context) bool {
 		status, err := supervisor.Contact(ctx, dataDir, false)
 		return err == nil && status.Running
 	}, CheckCredentials: func(name string) error {
@@ -159,6 +160,8 @@ func run(ctx context.Context, args []string) error {
 		return mihomo.Validate(ctx, found, dataDir, nodes)
 	}}
 	switch command {
+	case "traffic":
+		return trafficCommand(ctx, app, args, *machine)
 	case "dashboard":
 		if err := parse(flags(command, "proxyflow dashboard"), args); err != nil {
 			return err

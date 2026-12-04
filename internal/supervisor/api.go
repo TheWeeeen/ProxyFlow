@@ -41,6 +41,8 @@ func (l *eventLog) list() []event {
 }
 
 func registerAPI(mux *http.ServeMux, app application.Service, events *eventLog) {
+	registerTrafficAPI(mux, app, events)
+	registerAutostartAPI(mux, app, events)
 	mutationSlots := make(chan struct{}, 4)
 	mutate := func(kind string, action func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +56,7 @@ func registerAPI(mux *http.ServeMux, app application.Service, events *eventLog) 
 			if err := action(w, r); err != nil {
 				events.add(kind + "-failed")
 				if !errors.Is(err, errBadInput) {
-					if kind == "profile-created" || kind == "profile-updated" {
+					if kind == "profile-created" || kind == "profile-updated" || kind == "profile-removed" {
 						writeError(w, err.Error())
 					} else {
 						w.WriteHeader(http.StatusUnprocessableEntity)

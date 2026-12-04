@@ -16,3 +16,11 @@ Date: 2026-12-03. Scope: the local source tree, three pre-publication commits an
 The repository includes Gitleaks defaults plus VPN URI/WireGuard key rules, a pinned scanner workflow, private-data ignore patterns, contribution/report templates and dependency-update configuration. Public GitHub security controls are configured separately from these source files.
 
 This is a credential/privacy publication review, not a penetration test or a guarantee that every vulnerability or unknown secret format has been found. See SECURITY.md for runtime boundaries and private reporting.
+
+## Update review: 2026-12-04, rc.6
+
+The rc.6 review covers the publication source snapshot, the public history reachable from the release commit and the six platform release archives. Private subscriptions, the working inventory database, local session state and machine-specific proxy launchers stay outside the repository and release packages.
+
+Gitleaks v8.30.1 scans the clean publication tree and intended Git history with redacted reports. An additional exact-match check compares publication files and unpacked release entries, including executable bytes, against the locally saved subscription URLs, device configuration credentials, management token and personal home-directory path. Values and reports containing private data are not published. Release contents and SHA-256 checksums are checked separately before publication.
+
+This review complements the existing controls above. It does not certify third-party proxies, encrypt the local database or establish that experimental host TUN behavior has been validated; see docs/testing.md.

@@ -88,7 +88,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version > 4 {
+	if version > 5 {
 		return errors.New("неподдерживаемая версия базы данных")
 	}
 	if version == 0 {
@@ -142,6 +142,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			CREATE INDEX refresh_memberships_node ON refresh_memberships(node_id);
 			PRAGMA user_version=4;`)
 		if err != nil {
+			return err
+		}
+	}
+	if version < 5 {
+		if _, err := tx.ExecContext(ctx, `CREATE TABLE traffic_config (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL); PRAGMA user_version=5;`); err != nil {
 			return err
 		}
 	}
@@ -254,7 +259,11 @@ func (s *Store) Snapshot(ctx context.Context) (domain.Inventory, error) {
 	if err != nil {
 		return domain.Inventory{}, err
 	}
-	return domain.Inventory{Servers: nodes, Profiles: profiles, Groups: groups, SourceRevisions: revisions}, tx.Commit()
+	traffic, err := readTraffic(ctx, tx)
+	if err != nil {
+		return domain.Inventory{}, err
+	}
+	return domain.Inventory{Servers: nodes, Profiles: profiles, Groups: groups, SourceRevisions: revisions, Traffic: traffic}, tx.Commit()
 }
 
 func (s *Store) Subscriptions(ctx context.Context) ([]domain.Subscription, error) {
@@ -367,6 +376,17 @@ func (s *Store) Remove(ctx context.Context, kind, name string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if kind == "profile" {
+		traffic, err := readTraffic(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, rule := range traffic.Rules {
+			if rule.Profile == name {
+				return errors.New("профиль используется правилами трафика; сначала измените правила")
+			}
+		}
+	}
 	stmt := "DELETE FROM profiles WHERE name=?"
 	if kind == "subscription" {
 		stmt = "DELETE FROM sources WHERE name=? AND id<>0 AND public=0"

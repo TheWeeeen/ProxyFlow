@@ -1,5 +1,19 @@
 # Validation
 
+## Native Windows autostart, 0.1.0-rc.6
+
+The Settings checkbox is backed by the authenticated autostart API and the native Windows Run entry. Unit tests use an isolated HKCU test key rather than the real startup key and cover path quoting, repeated toggles, current-data ownership and missing distribution files. API tests cover persistence, write failures, unsupported platforms and read errors without blocking the dashboard. Playwright checks enabling, reload, disabling and a failed save with the OS endpoint mocked, so UI tests never alter host startup. The packaged desktop EXE also starts the isolated CLI/Mihomo fixture using `--background --dir` without WebView2 or a helper script.
+
+## Selective routing, 0.1.0-rc.6
+
+Windows x64, Go 1.27.4, Mihomo v1.19.34:
+
+- Rule normalization rejects injection, invalid domains, default CIDR routes and duplicates. SQLite tests cover persistence, missing profiles and deletion protection. API/supervisor tests cover privilege refusal, disabling and a saved TUN preference without privileges.
+- The real pinned engine accepts the generated TUN/DNS/sniffer configuration through `mihomo -t`. Runtime fixtures turn **TUN off** and exercise the same global rule list through an isolated loopback HTTP listener: selected domains, IPv4 and IPv6 use the expected upstream, unmatched connections use DIRECT, and a stopped profile rejects matched traffic. An explicit local proxy still uses its own outbound.
+- Playwright exercises Discord/YouTube presets, CIDR normalization, saving and reloading rules, disabled TUN state and mobile layout against the compiled application. Screenshots use synthetic fixtures.
+
+The host TUN adapter, OS route/DNS installation and real Discord voice/YouTube traffic have **not** been exercised: ordinary tests deliberately avoid changing the developer computer's network. Those require an administrator-run check on the target machine and an outbound that supports UDP. Encrypted DNS/ECH, existing sessions and another active VPN can affect matching. Selective routing is introduced in rc.6; the older rc.4 release does not include it.
+
 ## Release candidate 0.1.0-rc.4
 
 Local validation used Windows x64 and Mihomo v1.19.34. This is still a release candidate.
