@@ -56,11 +56,18 @@ type CatalogEntry struct {
 }
 
 type Inventory struct {
+	Traffic         TrafficConfig       `json:"traffic"`
 	SourceRevisions map[int64]int64     `json:"-"`
 	Groups          []Group             `json:"groups"`
 	Servers         []Server            `json:"servers"`
 	Profiles        []Profile           `json:"profiles"`
 	Routes          map[string][]string `json:"-"`
+}
+
+type AutostartState struct {
+	Supported bool   `json:"supported"`
+	Enabled   bool   `json:"enabled"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type Engine interface {

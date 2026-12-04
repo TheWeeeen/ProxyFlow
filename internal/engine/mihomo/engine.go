@@ -27,6 +27,7 @@ type Engine struct {
 	done                         chan struct{}
 	current                      string
 	profiles                     []domain.Profile
+	traffic                      bool
 	probes                       chan probeSlot
 	probePorts                   []int
 	probeTarget                  string
@@ -102,6 +103,7 @@ func runtimeConfig(snapshot domain.Inventory, address, secret, probeTarget strin
 	}
 	inbounds := make([]listener, 0, len(snapshot.Profiles))
 	groups := make([]map[string]any, 0)
+	targets := make(map[string]string)
 	for _, p := range snapshot.Profiles {
 		if !p.Enabled {
 			continue
@@ -144,6 +146,7 @@ func runtimeConfig(snapshot domain.Inventory, address, secret, probeTarget strin
 			return nil, errors.New("сервер профиля отсутствует")
 		}
 		inbounds = append(inbounds, listener{Name: "profile-" + p.Name, Type: kind, Listen: p.Address, Port: p.Port, Proxy: target, Users: credentials[p.Name]})
+		targets[p.Name] = target
 	}
 	probeNames := []string{"REJECT"}
 	for _, node := range snapshot.Servers {
@@ -155,13 +158,17 @@ func runtimeConfig(snapshot domain.Inventory, address, secret, probeTarget strin
 		inbounds = append(inbounds, listener{Name: name, Type: "http", Listen: "127.0.0.1", Port: port, Proxy: name, Users: []map[string]string{{"username": "probe", "password": secret}}})
 	}
 	// JSON is a subset of YAML and preserves secret characters without interpolation.
-	return json.Marshal(map[string]any{
+	config := map[string]any{
 		"mode": "rule", "log-level": "silent", "allow-lan": false, "ipv6": true,
 		"external-controller": address, "secret": secret,
 		"dns":     map[string]bool{"enable": false},
 		"profile": map[string]bool{"store-selected": false, "store-fake-ip": false},
 		"proxies": outbounds, "listeners": inbounds, "proxy-groups": groups, "rules": []string{"MATCH,REJECT"},
-	})
+	}
+	if err := configureTraffic(config, snapshot.Traffic, targets); err != nil {
+		return nil, err
+	}
+	return json.Marshal(config)
 }
 
 func Validate(ctx context.Context, binary, dataDir string, nodes []domain.Server) error {
@@ -266,12 +273,12 @@ func (e *Engine) Apply(ctx context.Context, inventory domain.Inventory) error {
 	}
 	if e.running() {
 		if err = e.reload(ctx, path); err == nil {
-			err = e.waitReady(ctx, inventory.Profiles)
+			err = e.waitReady(ctx, inventory.Profiles, inventory.Traffic.Enabled)
 		}
 		if err != nil {
 			rollback, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			if e.reload(rollback, e.current) != nil || e.waitReady(rollback, e.profiles) != nil {
+			if e.reload(rollback, e.current) != nil || e.waitReady(rollback, e.profiles, e.traffic) != nil {
 				e.kill()
 			}
 			return err
@@ -289,7 +296,7 @@ func (e *Engine) Apply(ctx context.Context, inventory domain.Inventory) error {
 			release()
 			close(done)
 		}(e.cmd)
-		if err = e.waitReady(ctx, inventory.Profiles); err != nil {
+		if err = e.waitReady(ctx, inventory.Profiles, inventory.Traffic.Enabled); err != nil {
 			e.kill()
 			return err
 		}
@@ -299,6 +306,7 @@ func (e *Engine) Apply(ctx context.Context, inventory domain.Inventory) error {
 	}
 	e.current = path
 	e.profiles = inventory.Profiles
+	e.traffic = inventory.Traffic.Enabled
 	keep = true
 	return nil
 }
@@ -327,8 +335,8 @@ func (e *Engine) checkFreePorts(profiles []domain.Profile) error {
 
 func endpoint(p domain.Profile) string { return net.JoinHostPort(p.Address, strconv.Itoa(p.Port)) }
 
-func (e *Engine) waitReady(ctx context.Context, profiles []domain.Profile) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+func (e *Engine) waitReady(ctx context.Context, profiles []domain.Profile, traffic bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	tick := time.NewTicker(80 * time.Millisecond)
 	defer tick.Stop()
@@ -358,12 +366,15 @@ func (e *Engine) waitReady(ctx context.Context, profiles []domain.Profile) error
 				}
 				conn.Close()
 			}
-			if ready {
+			if ready && (!traffic || trafficInterfaceReady()) {
 				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
+			if traffic {
+				return errors.New("TUN не готов: проверьте права администратора, драйвер и другие VPN")
+			}
 			return errors.New("Mihomo или один из портов не готов")
 		case <-tick.C:
 		}

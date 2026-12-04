@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 	"unsafe"
 
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"proxyflow/internal/application"
+	"proxyflow/internal/autostart"
 	"proxyflow/internal/domain"
 	"proxyflow/internal/engine/mihomo"
 	"proxyflow/internal/storage"
@@ -26,13 +28,20 @@ var windowTitle, _ = windows.UTF16PtrFromString("ProxyFlow")
 func main() {
 	runtime.LockOSThread()
 	if err := run(); err != nil && !errors.Is(err, errSetupCancelled) {
+		if slices.Contains(os.Args[1:], "--background") {
+			os.Exit(1)
+		}
 		message, _ := windows.UTF16PtrFromString(err.Error())
 		user32.NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(message)), uintptr(unsafe.Pointer(windowTitle)), 0x10)
 	}
 }
 
 func run() error {
-	dir := os.Getenv("PROXYFLOW_DIR")
+	options, err := parseDesktopOptions(os.Args[1:])
+	if err != nil {
+		return err
+	}
+	dir := options.Dir
 	if dir == "" {
 		config, err := os.UserConfigDir()
 		if err != nil {
@@ -40,9 +49,12 @@ func run() error {
 		}
 		dir = filepath.Join(config, "ProxyFlow")
 	}
-	dir, err := filepath.Abs(dir)
+	dir, err = filepath.Abs(dir)
 	if err != nil || os.MkdirAll(dir, 0700) != nil {
 		return errors.New("не удалось подготовить каталог данных ProxyFlow")
+	}
+	if options.Background {
+		return startBackground(dir)
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, "desktop.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -169,6 +181,8 @@ func startDesktop(ctx context.Context, dir string, view webview.WebView, stage f
 		return err
 	}
 	app := application.Service{Store: store,
+		Autostart:              autostart.Current(dir),
+		CheckTrafficPermission: application.CheckTrafficPermission,
 		Validate: func(ctx context.Context, nodes []domain.Server) error {
 			return mihomo.Validate(ctx, binary, dir, nodes)
 		},

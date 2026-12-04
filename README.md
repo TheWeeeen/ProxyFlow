@@ -11,7 +11,7 @@
 
 Turn VPN keys, subscriptions and configuration files into independent local HTTP CONNECT, SOCKS5 and mixed proxies. Give each application a stable port, select a server or a category, and let ProxyFlow choose and replace outgoing routes.
 
-ProxyFlow runs Mihomo separately. It does not enable a system-wide VPN or change OS proxy, DNS or routing settings.
+ProxyFlow runs Mihomo separately. By default it exposes local proxies without changing OS network settings. An optional selective TUN mode captures application traffic and sends matching domains, IPs or processes through a chosen profile; other traffic goes directly. TUN requires administrator/root privileges and temporarily changes OS routes and DNS handling.
 
 ```mermaid
 flowchart LR
@@ -29,9 +29,12 @@ flowchart LR
 - Manual, smart, fastest, low latency, stable, failover, load balance and custom routing.
 - Scheduled subscription refresh with validation and inventory rollback.
 - Dashboard, CLI and authenticated local REST API.
+- Windows x64 autostart checkbox in Settings: background proxies at user logon, no helper scripts required.
 - Public-source Discovery with explicit opt-in and recent HTTPS validation before public nodes can be used.
 
 Ports remain stable when routes change. Existing TCP/QUIC sessions may need to reconnect. No eligible route means rejection rather than direct fallback.
+
+Before upgrading from rc.4, back up your data directory. This release migrates SQLite to schema 5; downgrading requires restoring the older database. Selective TUN remains experimental; see [validation](docs/testing.md).
 
 ## Install and run
 
@@ -54,6 +57,14 @@ proxyflow stop
 ```
 
 In the Windows x64 archive, use `proxyflow-cli.exe`. Mihomo is installed separately from a pinned official release with SHA-256 verification. First-time setup requires internet access unless you provide an existing executable through `--mihomo` or `PROXYFLOW_MIHOMO`.
+
+## Selective traffic rules
+
+Open **Правила трафика** in the dashboard. Choose an existing proxy profile, add the YouTube/Discord presets or your own exact-domain, domain-suffix, IP/CIDR and process-name rules, then save. Rules run in order; the first match wins. Stopped or unavailable profiles reject matching traffic. Unmatched traffic uses DIRECT. Explicit local proxy ports keep their own outbound selection.
+
+On Windows, restart `ProxyFlow.exe` as administrator before enabling **Выборочный TUN**. Restart the affected applications after enabling it. For Discord voice and YouTube QUIC, the selected server must support UDP. Domain presets are editable starting points; encrypted DNS/ECH and existing sessions can prevent domain matching. Discord's preset includes `Discord.exe` for dynamic voice endpoints. Use one VPN/TUN at a time initially. Disable the toggle or close ProxyFlow to stop its adapter. Abrupt termination may require a restart to restore networking; this is not a system-wide kill switch.
+
+CLI: `proxyflow traffic show`, `traffic presets`, `traffic set --file rules.json`, `traffic enable`, `traffic disable`. The JSON contains `enabled` and `rules`, for example `{"enabled":false,"rules":[{"kind":"domain-suffix","value":"youtube.com","profile":"browser"}]}`. Store private rules outside the repository. See [validation and limitations](docs/testing.md).
 
 ## Imports
 

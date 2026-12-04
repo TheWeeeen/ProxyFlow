@@ -1,12 +1,13 @@
 import { StrictMode, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import { Traffic, type TrafficSettings } from './traffic'
 import { FiltersForm, Groups, ImportSubscriptions, PublicCatalog, json, protocols, services, type Catalog, type Filters, type Group, type NodeState, type Outcome } from './windows'
 
 const desktop = window as Window & { proxyflowToken?: string; exitDesktop?: () => void }
 const isDesktop = Boolean(desktop.proxyflowToken)
 
-type Section = 'Обзор' | 'Прокси' | 'Узлы и группы' | 'Подписки' | 'Маршруты' | 'Измерения' | 'Журнал' | 'Настройки'
+type Section = 'Обзор' | 'Прокси' | 'Узлы и группы' | 'Подписки' | 'Маршруты' | 'Правила трафика' | 'Измерения' | 'Журнал' | 'Настройки'
 type Policy = Filters & { mode?: string; allow_public?: boolean; groups?: string[]; [key: string]: unknown }
 type Profile = { name: string; address: string; port: number; type: string; server_id: string; enabled: boolean; policy: Policy; auth: boolean }
 type Node = { id: string; name: string; type: string; sources?: string[]; public_only: boolean }
@@ -15,12 +16,14 @@ type Source = { id: number; name: string; public: boolean; updated_unix: number;
 type Sample = { server_id: string; at: string; ok: boolean; latency_ms?: number; down_mbps?: number; up_mbps?: number; country?: string; ip?: string }
 type Log = { at: string; kind: string }
 type Snapshot = {
-  status: { healthy: boolean; error?: string; ports?: Record<string, string> }; profiles: Profile[]; nodes: Node[];
+  status: { healthy: boolean; error?: string; ports?: Record<string, string>; traffic_active: boolean; traffic_error?: string }; profiles: Profile[]; nodes: Node[];
+  traffic: TrafficSettings;
+  autostart: { supported: boolean; enabled: boolean; reason?: string };
   groups: Group[]; catalog: Catalog[]; outcomes: Outcome[]; nodeState: NodeState;
   routes: Record<string, Route>; sources: Source[]; samples: Sample[]; logs: Log[]; settings: Record<string, string | number | boolean>;
 }
 
-const sections: Section[] = ['Обзор', 'Прокси', 'Узлы и группы', 'Подписки', 'Маршруты', 'Измерения', 'Журнал', 'Настройки']
+const sections: Section[] = ['Обзор', 'Прокси', 'Узлы и группы', 'Подписки', 'Маршруты', 'Правила трафика', 'Измерения', 'Журнал', 'Настройки']
 const modes = ['manual', 'smart', 'fastest', 'low-latency', 'stable', 'failover', 'load-balance', 'custom']
 const blank: Profile = { name: '', address: '127.0.0.1', port: 1080, type: 'mixed', server_id: '', enabled: true, policy: { mode: 'smart' }, auth: false }
 const short = (value?: string) => value ? value.slice(0, 12) : '—'
@@ -42,12 +45,14 @@ async function request<T>(token: string, path: string, init: RequestInit = {}): 
 
 async function snapshot(token: string): Promise<Snapshot> {
   const get = <T,>(path: string) => request<T>(token, '/api/' + path)
-  const [status, inventory, routes, sources, samples, logs, settings, catalog, outcomes, nodeState] = await Promise.all([
+  const [status, inventory, routes, sources, samples, logs, settings, catalog, outcomes, nodeState, traffic, autostart] = await Promise.all([
     get<Snapshot['status']>('status'), get<{ profiles: Profile[]; servers: Node[]; groups: Group[] }>('inventory'),
     get<Snapshot['routes']>('routing'), get<Source[]>('sources'), get<Sample[]>('history'), get<Log[]>('logs'), get<Snapshot['settings']>('config'),
     get<Catalog[]>('catalog'), get<Outcome[]>('import-jobs'), get<NodeState>('node-state'),
+    get<TrafficSettings>('traffic'),
+    get<Snapshot['autostart']>('autostart'),
   ])
-  return { status, profiles: inventory.profiles, nodes: inventory.servers, groups: inventory.groups || [], routes, sources, samples, logs, settings, catalog, outcomes: outcomes || [], nodeState }
+  return { status, profiles: inventory.profiles, nodes: inventory.servers, groups: inventory.groups || [], routes, sources, samples, logs, settings, catalog, outcomes: outcomes || [], nodeState, traffic, autostart }
 }
 
 function Table({ headers, children }: { headers: string[]; children: ReactNode }) {
@@ -64,6 +69,7 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [startupPending, setStartupPending] = useState<boolean | null>(null)
   const [theme, setTheme] = useState(() => localStorage.getItem('proxyflow-theme') || 'system')
   const [filter, setFilter] = useState('')
   const [sort, setSort] = useState('name')
@@ -294,7 +300,17 @@ function App() {
         {data.logs.slice().reverse().map((log, index) => <tr key={log.at + index}><td>{when(log.at)}</td><td><code>{log.kind}</code></td></tr>)}
         {data.logs.length ? null : <Empty cols={2}>Событий пока нет.</Empty>}
       </Table> : null}
-      {data && section === 'Настройки' ? <div className="panel settings"><label>Тема<select value={theme} onChange={event => setTheme(event.target.value)}><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label><dl>{Object.entries(data.settings).map(([key, value]) => <div key={key}><dt><code>{key}</code></dt><dd>{String(value)}</dd></div>)}</dl></div> : null}
+      {data && section === 'Правила трафика' ? <Traffic settings={data.traffic} profiles={data.profiles} active={data.status.traffic_active} error={data.status.traffic_error} busy={busy} act={perform} /> : null}
+      {data && section === 'Настройки' ? <div className="panel settings">
+        <h2>Автозапуск</h2>
+        <label className="auth-option"><input type="checkbox" checked={startupPending ?? data.autostart.enabled} disabled={busy || startupPending !== null || !data.autostart.supported}
+          onChange={event => { const enabled = event.target.checked; setStartupPending(enabled); void perform('autostart', json('PUT', { enabled }), enabled ? 'Автозапуск включён' : 'Автозапуск выключен').finally(() => setStartupPending(null)) }} />Запускать ProxyFlow при входе в Windows</label>
+        <p>Прокси будут запускаться в фоне. Окно приложения можно открыть отдельно.</p>
+        {data.autostart.reason && <p className="muted">{data.autostart.reason}</p>}
+        <h2>Оформление</h2>
+        <label>Тема<select value={theme} onChange={event => setTheme(event.target.value)}><option value="system">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+        <dl>{Object.entries(data.settings).map(([key, value]) => <div key={key}><dt><code>{key}</code></dt><dd>{String(value)}</dd></div>)}</dl>
+      </div> : null}
     </main>
   </div>
 }

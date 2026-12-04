@@ -3,6 +3,7 @@ param(
     [string]$Version = '0.1.0-dev',
     [string]$Output = 'dist',
     [string]$WebViewBootstrapper,
+    [string]$WebModules = 'web/node_modules',
     [string[]]$Platform = @('windows/amd64','windows/arm64','linux/amd64','linux/arm64','darwin/amd64','darwin/arm64')
 )
 $ErrorActionPreference = 'Stop'
@@ -32,7 +33,7 @@ function Write-ThirdPartyLicenses([string]$destination, [string[]]$packages) {
     }
     foreach ($module in @('react','react-dom','scheduler')) {
         $content += "===== $module ====="
-        $content += Get-Content -LiteralPath "web/node_modules/$module/LICENSE" -Raw
+        $content += Get-Content -LiteralPath (Join-Path $WebModules "$module/LICENSE") -Raw
     }
     $content | Set-Content -LiteralPath $destination -Encoding utf8
 }

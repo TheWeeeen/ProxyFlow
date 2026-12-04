@@ -19,6 +19,7 @@ For pull requests:
 - Explain before/after behavior and verification.
 - Keep domain routing independent of the engine, GUI and database.
 - Preserve loopback defaults, explicit public-node opt-in and rejection when routes are unavailable.
+- Selective TUN must stay opt-in and require privileges. Ordinary tests must not install a host adapter or change OS routes/DNS; use configuration validation and controlled loopback rule fixtures.
 - Run gofmt on changed Go files and build TypeScript after dashboard changes.
 - Add behavior-focused regression coverage for import, routing, persistence or process-management changes.
 - Use synthetic endpoints (`example.invalid`, loopback peers), generated fixture credentials and isolated data directories.

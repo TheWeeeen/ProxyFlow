@@ -15,6 +15,7 @@ import (
 )
 
 type Repository interface {
+	SaveTraffic(context.Context, domain.TrafficConfig) error
 	UpdateSubscriptionInterval(context.Context, string, time.Duration) error
 	ResolveRefreshes(context.Context, map[int64]int64, bool) error
 	SaveGroup(context.Context, domain.Group) error
@@ -33,10 +34,15 @@ type Repository interface {
 }
 
 type Service struct {
-	Store            Repository
-	DeferRefresh     func(context.Context) bool
-	Validate         func(context.Context, []domain.Server) error
-	CheckCredentials func(string) error
+	Autostart interface {
+		State() (domain.AutostartState, error)
+		Set(bool) error
+	}
+	CheckTrafficPermission func() error
+	Store                  Repository
+	DeferRefresh           func(context.Context) bool
+	Validate               func(context.Context, []domain.Server) error
+	CheckCredentials       func(string) error
 }
 
 var namePattern = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$`)
